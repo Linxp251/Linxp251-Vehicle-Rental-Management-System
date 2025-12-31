@@ -66,7 +66,9 @@ export async function GET(request: NextRequest) {
             startDate: rentalItems.startDate,
             endDate: rentalItems.endDate,
             rentAmount: rentalItems.rentAmount,
+            status: rentalItems.status,
             createdAt: rentalItems.createdAt,
+            updatedAt: rentalItems.updatedAt,
             vehicle: {
               id: vehicles.id,
               vehicleType: vehicles.vehicleType,
