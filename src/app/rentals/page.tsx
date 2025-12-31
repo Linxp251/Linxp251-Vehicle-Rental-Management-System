@@ -109,9 +109,23 @@ export default function RentalsPage() {
     const endDate = prompt("请输入还车日期（格式：YYYY-MM-DD）", new Date().toISOString().split("T")[0]);
     if (!endDate) return;
 
-    // 根据租赁明细计算总租金
+    // 根据还车日期重新计算总租金
     const totalRent = rental.items.reduce((sum, item) => {
-      return sum + (item.rentAmount ? parseFloat(item.rentAmount) : 0);
+      const dailyRent = parseFloat(item.vehicle.dailyRent);
+      const monthlyRent = item.vehicle.monthlyRent ? parseFloat(item.vehicle.monthlyRent) : null;
+
+      if (rental.rentalType === "daily") {
+        // 日租：计算天数 × 日租金
+        const startDate = new Date(rental.startDate);
+        const end = new Date(endDate);
+        const days = Math.ceil((end.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
+        return sum + (days * dailyRent);
+      } else if (rental.rentalType === "monthly" && monthlyRent) {
+        // 包月：直接使用月租金
+        return sum + monthlyRent;
+      }
+
+      return sum;
     }, 0);
 
     const confirmMessage = `确认还车吗？\n\n` +
@@ -125,7 +139,10 @@ export default function RentalsPage() {
       await fetch(`/api/rentals/${rental.id}/complete`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ endDate, totalRent: totalRent.toString() }),
+        body: JSON.stringify({
+          endDate: new Date(endDate).toISOString(),
+          totalRent: totalRent.toString()
+        }),
       });
 
       loadData();
