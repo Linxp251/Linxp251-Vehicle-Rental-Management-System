@@ -1,0 +1,432 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { Rental, RentalWithDetails, Customer, Vehicle, Driver } from "@/storage/database";
+
+export default function RentalsPage() {
+  const [rentals, setRentals] = useState<RentalWithDetails[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showModal, setShowModal] = useState(false);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [availableVehicles, setAvailableVehicles] = useState<Vehicle[]>([]);
+  const [availableDrivers, setAvailableDrivers] = useState<Driver[]>([]);
+  const [selectedVehicles, setSelectedVehicles] = useState<string[]>([]);
+  const [selectedDrivers, setSelectedDrivers] = useState<{ [key: string]: string }>({});
+  const [formData, setFormData] = useState({
+    customerId: "",
+    rentalType: "daily",
+    startDate: new Date().toISOString().split("T")[0],
+    endDate: "",
+    deposit: "",
+    notes: "",
+  });
+
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      const [rentalsRes, customersRes, vehiclesRes, driversRes] = await Promise.all([
+        fetch("/api/rentals?includeDetails=true"),
+        fetch("/api/customers?limit=1000"),
+        fetch("/api/vehicles?status=available&limit=1000"),
+        fetch("/api/drivers?status=available&limit=1000"),
+      ]);
+
+      const [rentalsJson, customersJson, vehiclesJson, driversJson] = await Promise.all([
+        rentalsRes.json(),
+        customersRes.json(),
+        vehiclesRes.json(),
+        driversRes.json(),
+      ]);
+
+      if (rentalsJson.success) setRentals(rentalsJson.data);
+      if (customersJson.success) setCustomers(customersJson.data);
+      if (vehiclesJson.success) setAvailableVehicles(vehiclesJson.data);
+      if (driversJson.success) setAvailableDrivers(driversJson.data);
+    } catch (error) {
+      console.error("Failed to load data:", error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (selectedVehicles.length === 0) {
+      alert("请至少选择一辆车");
+      return;
+    }
+
+    if (selectedVehicles.some((vid) => !selectedDrivers[vid])) {
+      alert("请为每辆车选择司机");
+      return;
+    }
+
+    try {
+      const items = selectedVehicles.map((vehicleId) => ({
+        vehicleId,
+        driverId: selectedDrivers[vehicleId],
+      }));
+
+      const data = {
+        ...formData,
+        deposit: parseFloat(formData.deposit),
+        startDate: new Date(formData.startDate).toISOString(),
+        endDate: formData.endDate ? new Date(formData.endDate).toISOString() : null,
+        items,
+      };
+
+      await fetch("/api/rentals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+
+      setShowModal(false);
+      setFormData({
+        customerId: "",
+        rentalType: "daily",
+        startDate: new Date().toISOString().split("T")[0],
+        endDate: "",
+        deposit: "",
+        notes: "",
+      });
+      setSelectedVehicles([]);
+      setSelectedDrivers({});
+      loadData();
+    } catch (error) {
+      console.error("Failed to create rental:", error);
+      alert("创建失败，请重试");
+    }
+  };
+
+  const handleCompleteRental = async (rental: RentalWithDetails) => {
+    const endDate = prompt("请输入还车日期（格式：YYYY-MM-DD）", new Date().toISOString().split("T")[0]);
+    if (!endDate) return;
+
+    const totalRent = prompt("请输入总租金金额", "0");
+    if (totalRent === null) return;
+
+    try {
+      await fetch(`/api/rentals/${rental.id}/complete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endDate, totalRent }),
+      });
+
+      loadData();
+    } catch (error) {
+      console.error("Failed to complete rental:", error);
+      alert("还车失败，请重试");
+    }
+  };
+
+  const getStatusBadge = (status: string) => {
+    const statusConfig = {
+      active: { label: "进行中", color: "bg-blue-100 text-blue-800" },
+      completed: { label: "已完成", color: "bg-green-100 text-green-800" },
+      cancelled: { label: "已取消", color: "bg-gray-100 text-gray-800" },
+    };
+    const config = statusConfig[status as keyof typeof statusConfig] || statusConfig.active;
+    return (
+      <span className={`px-2 py-1 rounded-full text-xs font-medium ${config.color}`}>
+        {config.label}
+      </span>
+    );
+  };
+
+  const handleCloseModal = () => {
+    setShowModal(false);
+    setFormData({
+      customerId: "",
+      rentalType: "daily",
+      startDate: new Date().toISOString().split("T")[0],
+      endDate: "",
+      deposit: "",
+      notes: "",
+    });
+    setSelectedVehicles([]);
+    setSelectedDrivers({});
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      <header className="bg-white border-b border-gray-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex justify-between items-center py-6">
+            <div>
+              <Link href="/" className="text-blue-600 hover:underline text-sm">
+                ← 返回首页
+              </Link>
+              <h1 className="text-2xl font-bold text-gray-900 mt-2">租赁管理</h1>
+            </div>
+            <button
+              onClick={() => setShowModal(true)}
+              className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors"
+            >
+              创建租赁
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {loading ? (
+          <div className="text-center py-12">
+            <div className="text-gray-500">加载中...</div>
+          </div>
+        ) : (
+          <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
+            <table className="min-w-full divide-y divide-gray-200">
+              <thead className="bg-gray-50">
+                <tr>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    客户
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    租赁类型
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    开始日期
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    车辆数
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    押金
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    总租金
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    状态
+                  </th>
+                  <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    操作
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="bg-white divide-y divide-gray-200">
+                {rentals.map((rental) => (
+                  <tr key={rental.id} className="hover:bg-gray-50">
+                    <td className="px-6 py-4">
+                      <div className="text-sm font-medium text-gray-900">
+                        {rental.customer.name}
+                      </div>
+                      <div className="text-sm text-gray-500">{rental.customer.phone}</div>
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                      {rental.rentalType === "daily" ? "日租" : "包月"}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                      {new Date(rental.startDate).toLocaleDateString("zh-CN")}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                      {rental.items.length} 辆
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                      ¥{parseFloat(rental.deposit).toFixed(2)}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                      {rental.totalRent ? `¥${parseFloat(rental.totalRent).toFixed(2)}` : "-"}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      {getStatusBadge(rental.status)}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                      {rental.status === "active" && (
+                        <button
+                          onClick={() => handleCompleteRental(rental)}
+                          className="text-green-600 hover:text-green-900"
+                        >
+                          还车
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {rentals.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={8}
+                      className="px-6 py-12 text-center text-sm text-gray-500"
+                    >
+                      暂无租赁记录，点击"创建租赁"添加
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </main>
+
+      {showModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ backgroundColor: "rgba(0,0,0,0.5)" }}>
+          <div className="bg-white rounded-lg shadow-xl max-w-3xl w-full mx-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex justify-between items-center p-6 border-b border-gray-200">
+              <h2 className="text-xl font-bold text-gray-900">创建租赁</h2>
+              <button
+                onClick={handleCloseModal}
+                className="text-gray-400 hover:text-gray-600"
+              >
+                <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="p-6 space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    客户 <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    required
+                    value={formData.customerId}
+                    onChange={(e) => setFormData({ ...formData, customerId: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="">请选择客户</option>
+                    {customers.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name} - {c.phone}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    租赁模式 <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    required
+                    value={formData.rentalType}
+                    onChange={(e) => setFormData({ ...formData, rentalType: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="daily">日租</option>
+                    <option value="monthly">包月</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    开始日期 <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={formData.startDate}
+                    onChange={(e) => setFormData({ ...formData, startDate: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    押金（元）<span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    step="0.01"
+                    min="0"
+                    value={formData.deposit}
+                    onChange={(e) => setFormData({ ...formData, deposit: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  选择车辆和司机 <span className="text-red-500">*</span>
+                </label>
+                <div className="space-y-3">
+                  {availableVehicles.map((vehicle) => (
+                    <div key={vehicle.id} className="flex items-center gap-4 p-3 border border-gray-200 rounded-lg">
+                      <input
+                        type="checkbox"
+                        checked={selectedVehicles.includes(vehicle.id)}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedVehicles([...selectedVehicles, vehicle.id]);
+                          } else {
+                            setSelectedVehicles(selectedVehicles.filter((id) => id !== vehicle.id));
+                            const newDrivers = { ...selectedDrivers };
+                            delete newDrivers[vehicle.id];
+                            setSelectedDrivers(newDrivers);
+                          }
+                        }}
+                        className="w-4 h-4 text-blue-600"
+                      />
+                      <div className="flex-1">
+                        <div className="text-sm font-medium text-gray-900">{vehicle.vehicleName}</div>
+                        <div className="text-sm text-gray-500">
+                          {vehicle.vehicleType} - 日租 ¥{parseFloat(vehicle.dailyRent).toFixed(2)}
+                        </div>
+                      </div>
+                      {selectedVehicles.includes(vehicle.id) && (
+                        <select
+                          required
+                          value={selectedDrivers[vehicle.id] || ""}
+                          onChange={(e) =>
+                            setSelectedDrivers({ ...selectedDrivers, [vehicle.id]: e.target.value })
+                          }
+                          className="w-48 px-3 py-1 border border-gray-300 rounded text-sm"
+                        >
+                          <option value="">选择司机</option>
+                          {availableDrivers.map((driver) => (
+                            <option key={driver.id} value={driver.id}>{driver.name}</option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  ))}
+                  {availableVehicles.length === 0 && (
+                    <div className="text-sm text-gray-500">暂无可租车辆</div>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  备注
+                </label>
+                <textarea
+                  rows={2}
+                  value={formData.notes}
+                  onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  placeholder="请输入备注信息"
+                />
+              </div>
+
+              <div className="flex justify-end gap-3 pt-4 border-t border-gray-200">
+                <button
+                  type="button"
+                  onClick={handleCloseModal}
+                  className="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50 transition-colors"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+                >
+                  创建租赁
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,303 @@
+import { eq, and, SQL, like, sql } from "drizzle-orm";
+import { getDb } from "coze-coding-dev-sdk";
+import {
+  rentals,
+  rentalItems,
+  insertRentalSchema,
+  updateRentalSchema,
+  insertRentalItemSchema,
+  updateRentalItemSchema,
+  vehicles,
+  customers,
+  drivers,
+} from "./shared/schema";
+import type {
+  Rental,
+  InsertRental,
+  UpdateRental,
+  RentalItem,
+  InsertRentalItem,
+  UpdateRentalItem,
+} from "./shared/schema";
+
+export type RentalWithDetails = Rental & {
+  customer: typeof customers.$inferSelect;
+  items: (RentalItem & {
+    vehicle: typeof vehicles.$inferSelect;
+    driver: typeof drivers.$inferSelect;
+  })[];
+};
+
+export class RentalManager {
+  async createRental(data: InsertRental): Promise<Rental> {
+    const db = await getDb();
+    const validated = insertRentalSchema.parse(data);
+    const [rental] = await db.insert(rentals).values(validated).returning();
+    return rental;
+  }
+
+  async createRentalItem(data: InsertRentalItem): Promise<RentalItem> {
+    const db = await getDb();
+    const validated = insertRentalItemSchema.parse(data);
+    const [item] = await db.insert(rentalItems).values(validated).returning();
+    return item;
+  }
+
+  async getRentals(options: {
+    skip?: number;
+    limit?: number;
+    filters?: Partial<Pick<Rental, "id" | "customerId" | "status" | "rentalType">>;
+    startDate?: Date;
+    endDate?: Date;
+  } = {}): Promise<Rental[]> {
+    const { skip = 0, limit = 100, filters = {}, startDate, endDate } = options;
+    const db = await getDb();
+
+    const conditions: SQL[] = [];
+    if (filters.id !== undefined) {
+      conditions.push(eq(rentals.id, filters.id));
+    }
+    if (filters.customerId !== undefined) {
+      conditions.push(eq(rentals.customerId, filters.customerId));
+    }
+    if (filters.status !== undefined) {
+      conditions.push(eq(rentals.status, filters.status));
+    }
+    if (filters.rentalType !== undefined) {
+      conditions.push(eq(rentals.rentalType, filters.rentalType));
+    }
+
+    if (startDate) {
+      conditions.push(sql`${rentals.startDate} >= ${startDate}`);
+    }
+    if (endDate) {
+      conditions.push(sql`${rentals.startDate} <= ${endDate}`);
+    }
+
+    if (conditions.length > 0) {
+      return db
+        .select()
+        .from(rentals)
+        .where(and(...conditions))
+        .limit(limit)
+        .offset(skip)
+        .orderBy(sql`${rentals.startDate} DESC`);
+    }
+
+    return db
+      .select()
+      .from(rentals)
+      .limit(limit)
+      .offset(skip)
+      .orderBy(sql`${rentals.startDate} DESC`);
+  }
+
+  async getRentalById(id: string): Promise<Rental | null> {
+    const db = await getDb();
+    const [rental] = await db.select().from(rentals).where(eq(rentals.id, id));
+    return rental || null;
+  }
+
+  async getRentalWithDetails(id: string): Promise<RentalWithDetails | null> {
+    const db = await getDb();
+
+    const [rental] = await db.select().from(rentals).where(eq(rentals.id, id));
+    if (!rental) return null;
+
+    const [customer] = await db
+      .select()
+      .from(customers)
+      .where(eq(customers.id, rental.customerId));
+
+    const items = await db
+      .select({
+        id: rentalItems.id,
+        rentalId: rentalItems.rentalId,
+        vehicleId: rentalItems.vehicleId,
+        driverId: rentalItems.driverId,
+        startDate: rentalItems.startDate,
+        endDate: rentalItems.endDate,
+        rentAmount: rentalItems.rentAmount,
+        createdAt: rentalItems.createdAt,
+        vehicle: {
+          id: vehicles.id,
+          vehicleType: vehicles.vehicleType,
+          vehicleName: vehicles.vehicleName,
+          purchaseDate: vehicles.purchaseDate,
+          status: vehicles.status,
+          dailyRent: vehicles.dailyRent,
+          monthlyRent: vehicles.monthlyRent,
+          description: vehicles.description,
+          createdAt: vehicles.createdAt,
+          updatedAt: vehicles.updatedAt,
+        },
+        driver: {
+          id: drivers.id,
+          idCard: drivers.idCard,
+          name: drivers.name,
+          age: drivers.age,
+          address: drivers.address,
+          phone: drivers.phone,
+          licenseNumber: drivers.licenseNumber,
+          status: drivers.status,
+          createdAt: drivers.createdAt,
+          updatedAt: drivers.updatedAt,
+        },
+      })
+      .from(rentalItems)
+      .innerJoin(vehicles, eq(rentalItems.vehicleId, vehicles.id))
+      .innerJoin(drivers, eq(rentalItems.driverId, drivers.id))
+      .where(eq(rentalItems.rentalId, rental.id));
+
+    return {
+      ...rental,
+      customer: customer!,
+      items,
+    };
+  }
+
+  async getRentalsWithDetails(options?: {
+    skip?: number;
+    limit?: number;
+    filters?: Partial<Pick<Rental, "id" | "customerId" | "status" | "rentalType">>;
+  }): Promise<RentalWithDetails[]> {
+    const rentals = await this.getRentals(options);
+    const results: RentalWithDetails[] = [];
+
+    for (const rental of rentals) {
+      const rentalWithDetails = await this.getRentalWithDetails(rental.id);
+      if (rentalWithDetails) {
+        results.push(rentalWithDetails);
+      }
+    }
+
+    return results;
+  }
+
+  async updateRental(id: string, data: UpdateRental): Promise<Rental | null> {
+    const db = await getDb();
+    const validated = updateRentalSchema.parse(data);
+    const [rental] = await db
+      .update(rentals)
+      .set({ ...validated, updatedAt: new Date() })
+      .where(eq(rentals.id, id))
+      .returning();
+    return rental || null;
+  }
+
+  async updateRentalItem(id: string, data: UpdateRentalItem): Promise<RentalItem | null> {
+    const db = await getDb();
+    const validated = updateRentalItemSchema.parse(data);
+    const [item] = await db
+      .update(rentalItems)
+      .set(validated)
+      .where(eq(rentalItems.id, id))
+      .returning();
+    return item || null;
+  }
+
+  async deleteRental(id: string): Promise<boolean> {
+    const db = await getDb();
+    // 先删除关联的租赁明细
+    await db.delete(rentalItems).where(eq(rentalItems.rentalId, id));
+    // 再删除租赁记录
+    const result = await db.delete(rentals).where(eq(rentals.id, id));
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  async getRentalItemsByRentalId(rentalId: string): Promise<RentalItem[]> {
+    const db = await getDb();
+    return db.select().from(rentalItems).where(eq(rentalItems.rentalId, rentalId));
+  }
+
+  // 完成租赁（还车）
+  async completeRental(
+    rentalId: string,
+    endDate: Date,
+    totalRent: number
+  ): Promise<Rental | null> {
+    const db = await getDb();
+    const [rental] = await db
+      .update(rentals)
+      .set({
+        status: "completed",
+        endDate,
+        totalRent: totalRent.toString(),
+        updatedAt: new Date(),
+      })
+      .where(eq(rentals.id, rentalId))
+      .returning();
+
+    if (rental) {
+      // 更新所有租赁明细的结束日期
+      await db
+        .update(rentalItems)
+        .set({ endDate })
+        .where(eq(rentalItems.rentalId, rentalId));
+    }
+
+    return rental || null;
+  }
+
+  // 获取租金统计
+  async getRentStatistics(startDate: Date, endDate: Date): Promise<{
+    totalRentals: number;
+    totalRevenue: string;
+    dailyRentals: number;
+    monthlyRentals: number;
+  }> {
+    const db = await getDb();
+    const rentalsInRange = await db
+      .select()
+      .from(rentals)
+      .where(
+        and(
+          sql`${rentals.startDate} >= ${startDate}`,
+          sql`${rentals.startDate} <= ${endDate}`,
+          eq(rentals.status, "completed")
+        )
+      );
+
+    const totalRentals = rentalsInRange.length;
+    const dailyRentals = rentalsInRange.filter((r) => r.rentalType === "daily").length;
+    const monthlyRentals = rentalsInRange.filter((r) => r.rentalType === "monthly").length;
+    const totalRevenue = rentalsInRange.reduce((sum, r) => {
+      return sum + (parseFloat(r.totalRent || "0") || 0);
+    }, 0);
+
+    return {
+      totalRentals,
+      totalRevenue: totalRevenue.toFixed(2),
+      dailyRentals,
+      monthlyRentals,
+    };
+  }
+
+  // 获取车辆租赁情况统计
+  async getVehicleRentalStatistics(): Promise<
+    Array<{
+      vehicleId: string;
+      vehicleName: string;
+      rentalCount: number;
+      totalRevenue: string;
+    }>
+  > {
+    const db = await getDb();
+
+    const result = await db
+      .select({
+        vehicleId: rentalItems.vehicleId,
+        vehicleName: vehicles.vehicleName,
+        rentalCount: sql<number>`count(*)`,
+        totalRevenue: sql<string>`sum(coalesce(${rentalItems.rentAmount}, '0')::numeric)`,
+      })
+      .from(rentalItems)
+      .innerJoin(vehicles, eq(rentalItems.vehicleId, vehicles.id))
+      .groupBy(vehicles.id, vehicles.vehicleName, rentalItems.vehicleId)
+      .orderBy(sql`count(*) DESC`);
+
+    return result;
+  }
+}
+
+export const rentalManager = new RentalManager();
