@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { rentalManager } from "@/storage/database";
+import { getDb } from "coze-coding-dev-sdk";
+import { rentals, customers, vehicles, drivers, rentalItems } from "@/storage/database/shared/schema";
+import { eq, and, sql } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 
 export async function GET(request: NextRequest) {
   try {
@@ -13,29 +17,99 @@ export async function GET(request: NextRequest) {
     const skip = parseInt(searchParams.get("skip") || "0");
     const limit = parseInt(searchParams.get("limit") || "100");
 
-    const rentals = await (includeDetails
-      ? rentalManager.getRentalsWithDetails({
-          skip,
-          limit,
-          filters: {
-            customerId: customerId || undefined,
-            status: status as any,
-            rentalType: rentalType as any,
-          },
-        })
-      : rentalManager.getRentals({
-          skip,
-          limit,
-          filters: {
-            customerId: customerId || undefined,
-            status: status as any,
-            rentalType: rentalType as any,
-          },
-          startDate: startDate ? new Date(startDate) : undefined,
-          endDate: endDate ? new Date(endDate) : undefined,
-        }));
+    const db = await getDb();
+    const conditions: SQL[] = [];
 
-    return NextResponse.json({ success: true, data: rentals });
+    if (customerId) {
+      conditions.push(eq(rentals.customerId, customerId));
+    }
+    if (status) {
+      conditions.push(eq(rentals.status, status));
+    }
+    if (rentalType) {
+      conditions.push(eq(rentals.rentalType, rentalType));
+    }
+
+    let rentalsList;
+    if (conditions.length > 0) {
+      rentalsList = await db
+        .select()
+        .from(rentals)
+        .where(and(...conditions))
+        .limit(limit)
+        .offset(skip);
+    } else {
+      rentalsList = await db
+        .select()
+        .from(rentals)
+        .limit(limit)
+        .offset(skip);
+    }
+
+    let rentalsData;
+
+    if (includeDetails) {
+      const results = [];
+
+      for (const rental of rentalsList) {
+        const [customer] = await db
+          .select()
+          .from(customers)
+          .where(eq(customers.id, rental.customerId));
+
+        const items = await db
+          .select({
+            id: rentalItems.id,
+            rentalId: rentalItems.rentalId,
+            vehicleId: rentalItems.vehicleId,
+            driverId: rentalItems.driverId,
+            startDate: rentalItems.startDate,
+            endDate: rentalItems.endDate,
+            rentAmount: rentalItems.rentAmount,
+            createdAt: rentalItems.createdAt,
+            vehicle: {
+              id: vehicles.id,
+              vehicleType: vehicles.vehicleType,
+              vehicleName: vehicles.vehicleName,
+              purchaseDate: vehicles.purchaseDate,
+              status: vehicles.status,
+              dailyRent: vehicles.dailyRent,
+              monthlyRent: vehicles.monthlyRent,
+              description: vehicles.description,
+              createdAt: vehicles.createdAt,
+              updatedAt: vehicles.updatedAt,
+            },
+            driver: {
+              id: drivers.id,
+              idCard: drivers.idCard,
+              name: drivers.name,
+              age: drivers.age,
+              address: drivers.address,
+              phone: drivers.phone,
+              licenseNumber: drivers.licenseNumber,
+              status: drivers.status,
+              createdAt: drivers.createdAt,
+              updatedAt: drivers.updatedAt,
+            },
+          })
+          .from(rentalItems)
+          .innerJoin(vehicles, eq(rentalItems.vehicleId, vehicles.id))
+          .innerJoin(drivers, eq(rentalItems.driverId, drivers.id))
+          .where(eq(rentalItems.rentalId, rental.id));
+
+        results.push({
+          ...rental,
+          customer: customer!,
+          items,
+        });
+      }
+
+      rentalsData = results;
+    } else {
+      rentalsData = rentalsList;
+    }
+
+    return NextResponse.json({ success: true, data: rentalsData });
   } catch (error) {
     console.error("Error fetching rentals:", error);
     return NextResponse.json(

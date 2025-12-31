@@ -247,39 +247,31 @@ export type UpdateDriver = z.infer<typeof updateDriverSchema>;
 // Rental Schemas
 // ============================================
 export const insertRentalSchema = createCoercedInsertSchema(rentals)
-  .pick({
-    customerId: true,
-    rentalType: true,
-    startDate: true,
-    endDate: true,
-    status: true,
-    notes: true,
+  .omit({
+    deposit: true,
+    totalRent: true,
   })
   .extend({
-    deposit: z.union([z.string(), z.number()]).transform(val => 
-      typeof val === 'number' ? val.toString() : val
+    deposit: z.string().or(z.number()).transform(val =>
+      typeof val === 'number' ? val.toFixed(2) : val
     ),
-    totalRent: z.union([z.string(), z.number()]).optional().nullable().transform(val => 
-      val === null || val === undefined ? null : (typeof val === 'number' ? val.toString() : val)
+    totalRent: z.string().or(z.number()).nullable().optional().transform(val =>
+      val === null || val === undefined ? null : (typeof val === 'number' ? val.toFixed(2) : val)
     ),
   });
 
 export const updateRentalSchema = createCoercedInsertSchema(rentals)
-  .pick({
-    customerId: true,
-    rentalType: true,
-    startDate: true,
-    endDate: true,
-    status: true,
-    notes: true,
+  .omit({
+    deposit: true,
+    totalRent: true,
   })
   .partial()
   .extend({
-    deposit: z.union([z.string(), z.number()]).optional().transform(val => 
-      val === undefined ? undefined : (typeof val === 'number' ? val.toString() : val)
+    deposit: z.string().or(z.number()).optional().transform(val =>
+      val === undefined ? undefined : (typeof val === 'number' ? val.toFixed(2) : val)
     ),
-    totalRent: z.union([z.string(), z.number()]).optional().nullable().transform(val => 
-      val === undefined ? undefined : (val === null ? null : (typeof val === 'number' ? val.toString() : val))
+    totalRent: z.string().or(z.number()).nullable().optional().transform(val =>
+      val === undefined ? undefined : (val === null ? null : (typeof val === 'number' ? val.toFixed(2) : val))
     ),
   });
 

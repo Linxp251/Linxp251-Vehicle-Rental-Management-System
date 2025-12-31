@@ -1,4 +1,4 @@
-import { eq, and, SQL, like, sql } from "drizzle-orm";
+import { eq, and, SQL, like, sql, desc } from "drizzle-orm";
 import { getDb } from "coze-coding-dev-sdk";
 import {
   rentals,
@@ -63,46 +63,72 @@ export class RentalManager {
     startDate?: Date;
     endDate?: Date;
   } = {}): Promise<Rental[]> {
-    const { skip = 0, limit = 100, filters = {}, startDate, endDate } = options;
-    const db = await getDb();
+    try {
+      const { skip = 0, limit = 100, filters = {}, startDate, endDate } = options;
+      const db = await getDb();
 
-    const conditions: SQL[] = [];
-    if (filters.id !== undefined) {
-      conditions.push(eq(rentals.id, filters.id));
-    }
-    if (filters.customerId !== undefined) {
-      conditions.push(eq(rentals.customerId, filters.customerId));
-    }
-    if (filters.status !== undefined) {
-      conditions.push(eq(rentals.status, filters.status));
-    }
-    if (filters.rentalType !== undefined) {
-      conditions.push(eq(rentals.rentalType, filters.rentalType));
-    }
+      const conditions: SQL[] = [];
+      if (filters.id !== undefined) {
+        conditions.push(eq(rentals.id, filters.id));
+      }
+      if (filters.customerId !== undefined) {
+        conditions.push(eq(rentals.customerId, filters.customerId));
+      }
+      if (filters.status !== undefined) {
+        conditions.push(eq(rentals.status, filters.status));
+      }
+      if (filters.rentalType !== undefined) {
+        conditions.push(eq(rentals.rentalType, filters.rentalType));
+      }
 
-    if (startDate) {
-      conditions.push(sql`${rentals.startDate} >= ${startDate}`);
-    }
-    if (endDate) {
-      conditions.push(sql`${rentals.startDate} <= ${endDate}`);
-    }
+      if (startDate) {
+        conditions.push(sql`${rentals.startDate} >= ${startDate}`);
+      }
+      if (endDate) {
+        conditions.push(sql`${rentals.startDate} <= ${endDate}`);
+      }
 
-    if (conditions.length > 0) {
-      return db
-        .select()
-        .from(rentals)
-        .where(and(...conditions))
-        .limit(limit)
-        .offset(skip)
-        .orderBy(sql`${rentals.startDate} DESC`);
-    }
+      if (conditions.length > 0) {
+        return db
+          .select({
+            id: rentals.id,
+            customerId: rentals.customerId,
+            rentalType: rentals.rentalType,
+            startDate: rentals.startDate,
+            endDate: rentals.endDate,
+            deposit: rentals.deposit,
+            totalRent: rentals.totalRent,
+            status: rentals.status,
+            notes: rentals.notes,
+            createdAt: rentals.createdAt,
+            updatedAt: rentals.updatedAt,
+          })
+          .from(rentals)
+          .where(and(...conditions));
+      }
 
-    return db
-      .select()
-      .from(rentals)
-      .limit(limit)
-      .offset(skip)
-      .orderBy(sql`${rentals.startDate} DESC`);
+      const result = await db
+        .select({
+          id: rentals.id,
+          customerId: rentals.customerId,
+          rentalType: rentals.rentalType,
+          startDate: rentals.startDate,
+          endDate: rentals.endDate,
+          deposit: rentals.deposit,
+          totalRent: rentals.totalRent,
+          status: rentals.status,
+          notes: rentals.notes,
+          createdAt: rentals.createdAt,
+          updatedAt: rentals.updatedAt,
+        })
+        .from(rentals);
+
+      console.log("getRentals result length:", result.length);
+      return result;
+    } catch (error) {
+      console.error("Error in getRentals:", error);
+      throw error;
+    }
   }
 
   async getRentalById(id: string): Promise<Rental | null> {
@@ -174,10 +200,42 @@ export class RentalManager {
     limit?: number;
     filters?: Partial<Pick<Rental, "id" | "customerId" | "status" | "rentalType">>;
   }): Promise<RentalWithDetails[]> {
-    const rentals = await this.getRentals(options);
+    const { skip = 0, limit = 100, filters = {} } = options || {};
+    const db = await getDb();
+
+    const conditions: SQL[] = [];
+    if (filters.id !== undefined) {
+      conditions.push(eq(rentals.id, filters.id));
+    }
+    if (filters.customerId !== undefined) {
+      conditions.push(eq(rentals.customerId, filters.customerId));
+    }
+    if (filters.status !== undefined) {
+      conditions.push(eq(rentals.status, filters.status));
+    }
+    if (filters.rentalType !== undefined) {
+      conditions.push(eq(rentals.rentalType, filters.rentalType));
+    }
+
+    let rentalsList;
+    if (conditions.length > 0) {
+      rentalsList = await db
+        .select()
+        .from(rentals)
+        .where(and(...conditions))
+        .limit(limit)
+        .offset(skip);
+    } else {
+      rentalsList = await db
+        .select()
+        .from(rentals)
+        .limit(limit)
+        .offset(skip);
+    }
+
     const results: RentalWithDetails[] = [];
 
-    for (const rental of rentals) {
+    for (const rental of rentalsList) {
       const rentalWithDetails = await this.getRentalWithDetails(rental.id);
       if (rentalWithDetails) {
         results.push(rentalWithDetails);
