@@ -135,6 +135,8 @@ export async function POST(request: NextRequest) {
           vehicleId: item.vehicleId as string,
           driverId: item.driverId as string,
           startDate: rental.startDate,
+          endDate: rental.endDate,
+          rentalType: rental.rentalType,
         });
       }
     }

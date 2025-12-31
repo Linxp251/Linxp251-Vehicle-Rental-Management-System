@@ -36,23 +36,51 @@ export class RentalManager {
     return rental;
   }
 
-  async createRentalItem(data: InsertRentalItem): Promise<RentalItem> {
+  async createRentalItem(data: InsertRentalItem & { rentalType: string; startDate: Date; endDate?: Date | null }): Promise<RentalItem> {
     const db = await getDb();
-    const validated = insertRentalItemSchema.parse(data);
-    
-    // 创建租赁明细
-    const [item] = await db.insert(rentalItems).values(validated).returning();
-    
+
+    // 获取车辆信息
+    const [vehicle] = await db.select().from(vehicles).where(eq(vehicles.id, data.vehicleId));
+    if (!vehicle) {
+      throw new Error("车辆不存在");
+    }
+
+    // 计算租金
+    let rentAmount: string | null = null;
+    const dailyRent = parseFloat(vehicle.dailyRent);
+    const monthlyRent = vehicle.monthlyRent ? parseFloat(vehicle.monthlyRent) : null;
+
+    if (data.rentalType === "daily" && data.endDate) {
+      // 日租：计算天数 × 日租金
+      const start = new Date(data.startDate);
+      const end = new Date(data.endDate);
+      const days = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+      rentAmount = (days * dailyRent).toString();
+    } else if (data.rentalType === "monthly" && monthlyRent) {
+      // 包月：直接使用月租金
+      rentAmount = monthlyRent.toString();
+    }
+
+    // 创建租赁明细（包含计算的租金）
+    const [item] = await db.insert(rentalItems).values({
+      rentalId: data.rentalId,
+      vehicleId: data.vehicleId,
+      driverId: data.driverId,
+      startDate: data.startDate,
+      endDate: data.endDate,
+      rentAmount,
+    }).returning();
+
     // 更新车辆状态为已租
     await db.update(vehicles)
       .set({ status: "rented", updatedAt: new Date() })
       .where(eq(vehicles.id, data.vehicleId));
-    
+
     // 更新司机状态为忙碌
     await db.update(drivers)
       .set({ status: "busy", updatedAt: new Date() })
       .where(eq(drivers.id, data.driverId));
-    
+
     return item;
   }
 

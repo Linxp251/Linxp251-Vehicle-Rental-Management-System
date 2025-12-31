@@ -109,14 +109,23 @@ export default function RentalsPage() {
     const endDate = prompt("请输入还车日期（格式：YYYY-MM-DD）", new Date().toISOString().split("T")[0]);
     if (!endDate) return;
 
-    const totalRent = prompt("请输入总租金金额", "0");
-    if (totalRent === null) return;
+    // 根据租赁明细计算总租金
+    const totalRent = rental.items.reduce((sum, item) => {
+      return sum + (item.rentAmount ? parseFloat(item.rentAmount) : 0);
+    }, 0);
+
+    const confirmMessage = `确认还车吗？\n\n` +
+      `结束日期：${endDate}\n` +
+      `车辆数量：${rental.items.length}\n` +
+      `总租金：¥${totalRent.toFixed(2)}`;
+
+    if (!confirm(confirmMessage)) return;
 
     try {
       await fetch(`/api/rentals/${rental.id}/complete`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ endDate, totalRent }),
+        body: JSON.stringify({ endDate, totalRent: totalRent.toString() }),
       });
 
       loadData();
@@ -349,46 +358,54 @@ export default function RentalsPage() {
                   选择车辆和司机 <span className="text-red-500">*</span>
                 </label>
                 <div className="space-y-3">
-                  {availableVehicles.map((vehicle) => (
-                    <div key={vehicle.id} className="flex items-center gap-4 p-3 border border-gray-200 rounded-lg">
-                      <input
-                        type="checkbox"
-                        checked={selectedVehicles.includes(vehicle.id)}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setSelectedVehicles([...selectedVehicles, vehicle.id]);
-                          } else {
-                            setSelectedVehicles(selectedVehicles.filter((id) => id !== vehicle.id));
-                            const newDrivers = { ...selectedDrivers };
-                            delete newDrivers[vehicle.id];
-                            setSelectedDrivers(newDrivers);
-                          }
-                        }}
-                        className="w-4 h-4 text-blue-600"
-                      />
-                      <div className="flex-1">
-                        <div className="text-sm font-medium text-gray-900">{vehicle.vehicleName}</div>
-                        <div className="text-sm text-gray-500">
-                          {vehicle.vehicleType} - 日租 ¥{parseFloat(vehicle.dailyRent).toFixed(2)}
+                  {availableVehicles.map((vehicle) => {
+                    const dailyRent = parseFloat(vehicle.dailyRent);
+                    const monthlyRent = vehicle.monthlyRent ? parseFloat(vehicle.monthlyRent) : null;
+                    const rentDisplay = formData.rentalType === "daily"
+                      ? `日租 ¥${dailyRent.toFixed(2)}`
+                      : monthlyRent ? `包月 ¥${monthlyRent.toFixed(2)}` : "未定价";
+
+                    return (
+                      <div key={vehicle.id} className="flex items-center gap-4 p-3 border border-gray-200 rounded-lg">
+                        <input
+                          type="checkbox"
+                          checked={selectedVehicles.includes(vehicle.id)}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedVehicles([...selectedVehicles, vehicle.id]);
+                            } else {
+                              setSelectedVehicles(selectedVehicles.filter((id) => id !== vehicle.id));
+                              const newDrivers = { ...selectedDrivers };
+                              delete newDrivers[vehicle.id];
+                              setSelectedDrivers(newDrivers);
+                            }
+                          }}
+                          className="w-4 h-4 text-blue-600"
+                        />
+                        <div className="flex-1">
+                          <div className="text-sm font-medium text-gray-900">{vehicle.vehicleName}</div>
+                          <div className="text-sm text-gray-500">
+                            {vehicle.vehicleType} - {rentDisplay}
+                          </div>
                         </div>
+                        {selectedVehicles.includes(vehicle.id) && (
+                          <select
+                            required
+                            value={selectedDrivers[vehicle.id] || ""}
+                            onChange={(e) =>
+                              setSelectedDrivers({ ...selectedDrivers, [vehicle.id]: e.target.value })
+                            }
+                            className="w-48 px-3 py-1 border border-gray-300 rounded text-sm"
+                          >
+                            <option value="">选择司机</option>
+                            {availableDrivers.map((driver) => (
+                              <option key={driver.id} value={driver.id}>{driver.name}</option>
+                            ))}
+                          </select>
+                        )}
                       </div>
-                      {selectedVehicles.includes(vehicle.id) && (
-                        <select
-                          required
-                          value={selectedDrivers[vehicle.id] || ""}
-                          onChange={(e) =>
-                            setSelectedDrivers({ ...selectedDrivers, [vehicle.id]: e.target.value })
-                          }
-                          className="w-48 px-3 py-1 border border-gray-300 rounded text-sm"
-                        >
-                          <option value="">选择司机</option>
-                          {availableDrivers.map((driver) => (
-                            <option key={driver.id} value={driver.id}>{driver.name}</option>
-                          ))}
-                        </select>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                   {availableVehicles.length === 0 && (
                     <div className="text-sm text-gray-500">暂无可租车辆</div>
                   )}
