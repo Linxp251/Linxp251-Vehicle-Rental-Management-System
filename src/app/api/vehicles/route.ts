@@ -38,7 +38,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error("Error creating vehicle:", error);
     return NextResponse.json(
-      { success: false, error: "Failed to create vehicle" },
+      { success: false, error: "Failed to create vehicle", details: (error as Error).message },
       { status: 500 }
     );
   }

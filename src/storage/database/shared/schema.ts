@@ -146,21 +146,28 @@ export const rentalItems = pgTable(
 // 使用 createSchemaFactory 配置 date coercion
 // ============================================
 const { createInsertSchema: createCoercedInsertSchema } = createSchemaFactory({
-  coerce: { date: true },
+  coerce: { date: true, number: true },
 });
 
 // ============================================
 // Vehicle Schemas
 // ============================================
-export const insertVehicleSchema = createCoercedInsertSchema(vehicles).pick({
-  vehicleType: true,
-  vehicleName: true,
-  purchaseDate: true,
-  status: true,
-  dailyRent: true,
-  monthlyRent: true,
-  description: true,
-});
+export const insertVehicleSchema = createCoercedInsertSchema(vehicles)
+  .pick({
+    vehicleType: true,
+    vehicleName: true,
+    purchaseDate: true,
+    status: true,
+    description: true,
+  })
+  .extend({
+    dailyRent: z.union([z.string(), z.number()]).transform(val => 
+      typeof val === 'number' ? val.toString() : val
+    ),
+    monthlyRent: z.union([z.string(), z.number()]).optional().nullable().transform(val => 
+      val === null || val === undefined ? null : (typeof val === 'number' ? val.toString() : val)
+    ),
+  });
 
 export const updateVehicleSchema = createCoercedInsertSchema(vehicles)
   .pick({
@@ -168,11 +175,17 @@ export const updateVehicleSchema = createCoercedInsertSchema(vehicles)
     vehicleName: true,
     purchaseDate: true,
     status: true,
-    dailyRent: true,
-    monthlyRent: true,
     description: true,
   })
-  .partial();
+  .partial()
+  .extend({
+    dailyRent: z.union([z.string(), z.number()]).optional().transform(val => 
+      val === undefined ? undefined : (typeof val === 'number' ? val.toString() : val)
+    ),
+    monthlyRent: z.union([z.string(), z.number()]).optional().nullable().transform(val => 
+      val === undefined ? undefined : (val === null ? null : (typeof val === 'number' ? val.toString() : val))
+    ),
+  });
 
 export type Vehicle = typeof vehicles.$inferSelect;
 export type InsertVehicle = z.infer<typeof insertVehicleSchema>;
