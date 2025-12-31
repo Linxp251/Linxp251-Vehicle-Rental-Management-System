@@ -246,16 +246,23 @@ export type UpdateDriver = z.infer<typeof updateDriverSchema>;
 // ============================================
 // Rental Schemas
 // ============================================
-export const insertRentalSchema = createCoercedInsertSchema(rentals).pick({
-  customerId: true,
-  rentalType: true,
-  startDate: true,
-  endDate: true,
-  deposit: true,
-  totalRent: true,
-  status: true,
-  notes: true,
-});
+export const insertRentalSchema = createCoercedInsertSchema(rentals)
+  .pick({
+    customerId: true,
+    rentalType: true,
+    startDate: true,
+    endDate: true,
+    status: true,
+    notes: true,
+  })
+  .extend({
+    deposit: z.union([z.string(), z.number()]).transform(val => 
+      typeof val === 'number' ? val.toString() : val
+    ),
+    totalRent: z.union([z.string(), z.number()]).optional().nullable().transform(val => 
+      val === null || val === undefined ? null : (typeof val === 'number' ? val.toString() : val)
+    ),
+  });
 
 export const updateRentalSchema = createCoercedInsertSchema(rentals)
   .pick({
@@ -263,12 +270,18 @@ export const updateRentalSchema = createCoercedInsertSchema(rentals)
     rentalType: true,
     startDate: true,
     endDate: true,
-    deposit: true,
-    totalRent: true,
     status: true,
     notes: true,
   })
-  .partial();
+  .partial()
+  .extend({
+    deposit: z.union([z.string(), z.number()]).optional().transform(val => 
+      val === undefined ? undefined : (typeof val === 'number' ? val.toString() : val)
+    ),
+    totalRent: z.union([z.string(), z.number()]).optional().nullable().transform(val => 
+      val === undefined ? undefined : (val === null ? null : (typeof val === 'number' ? val.toString() : val))
+    ),
+  });
 
 export type Rental = typeof rentals.$inferSelect;
 export type InsertRental = z.infer<typeof insertRentalSchema>;
@@ -277,22 +290,22 @@ export type UpdateRental = z.infer<typeof updateRentalSchema>;
 // ============================================
 // RentalItem Schemas
 // ============================================
-export const insertRentalItemSchema = createCoercedInsertSchema(rentalItems).pick({
-  rentalId: true,
-  vehicleId: true,
-  driverId: true,
-  startDate: true,
-  endDate: true,
-  rentAmount: true,
+export const insertRentalItemSchema = z.object({
+  rentalId: z.string(),
+  vehicleId: z.string(),
+  driverId: z.string(),
+  startDate: z.date(),
+  endDate: z.date().nullable().optional(),
 });
 
-export const updateRentalItemSchema = createCoercedInsertSchema(rentalItems)
-  .pick({
-    startDate: true,
-    endDate: true,
-    rentAmount: true,
-  })
-  .partial();
+export const updateRentalItemSchema = z.object({
+  startDate: z.date().optional(),
+  endDate: z.date().nullable().optional(),
+  rentAmount: z.union([z.string(), z.number()])
+    .nullable()
+    .optional()
+    .transform(val => val === undefined ? undefined : (val === null ? null : (typeof val === 'number' ? val.toString() : val))),
+}).partial();
 
 export type RentalItem = typeof rentalItems.$inferSelect;
 export type InsertRentalItem = z.infer<typeof insertRentalItemSchema>;

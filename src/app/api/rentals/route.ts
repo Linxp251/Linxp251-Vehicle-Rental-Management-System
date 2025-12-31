@@ -58,8 +58,8 @@ export async function POST(request: NextRequest) {
       for (const item of items) {
         await rentalManager.createRentalItem({
           rentalId: rental.id,
-          vehicleId: item.vehicleId,
-          driverId: item.driverId,
+          vehicleId: item.vehicleId as string,
+          driverId: item.driverId as string,
           startDate: rental.startDate,
         });
       }
@@ -72,7 +72,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error("Error creating rental:", error);
     return NextResponse.json(
-      { success: false, error: "Failed to create rental" },
+      { success: false, error: "Failed to create rental", details: (error as Error).message },
       { status: 500 }
     );
   }

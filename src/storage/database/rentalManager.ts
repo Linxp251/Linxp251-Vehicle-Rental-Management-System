@@ -39,7 +39,20 @@ export class RentalManager {
   async createRentalItem(data: InsertRentalItem): Promise<RentalItem> {
     const db = await getDb();
     const validated = insertRentalItemSchema.parse(data);
+    
+    // 创建租赁明细
     const [item] = await db.insert(rentalItems).values(validated).returning();
+    
+    // 更新车辆状态为已租
+    await db.update(vehicles)
+      .set({ status: "rented", updatedAt: new Date() })
+      .where(eq(vehicles.id, data.vehicleId));
+    
+    // 更新司机状态为忙碌
+    await db.update(drivers)
+      .set({ status: "busy", updatedAt: new Date() })
+      .where(eq(drivers.id, data.driverId));
+    
     return item;
   }
 
@@ -234,6 +247,28 @@ export class RentalManager {
         .update(rentalItems)
         .set({ endDate })
         .where(eq(rentalItems.rentalId, rentalId));
+
+      // 获取该租赁的所有租赁明细
+      const items = await db
+        .select()
+        .from(rentalItems)
+        .where(eq(rentalItems.rentalId, rentalId));
+
+      // 更新所有相关车辆的状态为可用
+      for (const item of items) {
+        await db
+          .update(vehicles)
+          .set({ status: "available", updatedAt: new Date() })
+          .where(eq(vehicles.id, item.vehicleId));
+      }
+
+      // 更新所有相关司机的状态为可用
+      for (const item of items) {
+        await db
+          .update(drivers)
+          .set({ status: "available", updatedAt: new Date() })
+          .where(eq(drivers.id, item.driverId));
+      }
     }
 
     return rental || null;
