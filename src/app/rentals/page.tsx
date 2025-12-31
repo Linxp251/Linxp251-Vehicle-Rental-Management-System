@@ -204,7 +204,7 @@ export default function RentalsPage() {
                     开始日期
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    车辆数
+                    车辆信息
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                     押金
@@ -235,8 +235,24 @@ export default function RentalsPage() {
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                       {new Date(rental.startDate).toLocaleDateString("zh-CN")}
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                      {rental.items.length} 辆
+                    <td className="px-6 py-4">
+                      <div className="space-y-1">
+                        {rental.items.map((item, idx) => (
+                          <div key={item.id} className="flex items-center gap-2">
+                            <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-blue-100 text-blue-600 text-xs">
+                              {idx + 1}
+                            </span>
+                            <div>
+                              <div className="text-sm font-medium text-gray-900">
+                                {item.vehicle.vehicleName}
+                              </div>
+                              <div className="text-xs text-gray-500">
+                                {item.vehicle.vehicleType} · 司机：{item.driver.name}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                       ¥{parseFloat(rental.deposit).toFixed(2)}
