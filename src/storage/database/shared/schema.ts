@@ -131,14 +131,17 @@ export const rentalItems = pgTable(
     startDate: timestamp("start_date", { withTimezone: true }).notNull(), // 开始日期
     endDate: timestamp("end_date", { withTimezone: true }), // 结束日期
     rentAmount: decimal("rent_amount", { precision: 10, scale: 2 }), // 租金金额
+    status: varchar("status", { length: 20 }).notNull().default("active"), // 状态：active, completed
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }),
   },
   (table) => ({
     rentalIdIdx: index("rental_items_rental_id_idx").on(table.rentalId),
     vehicleIdIdx: index("rental_items_vehicle_id_idx").on(table.vehicleId),
     driverIdIdx: index("rental_items_driver_id_idx").on(table.driverId),
+    statusIdx: index("rental_items_status_idx").on(table.status),
   })
 );
 
@@ -288,6 +291,7 @@ export const insertRentalItemSchema = z.object({
   driverId: z.string(),
   startDate: z.date(),
   endDate: z.date().nullable().optional(),
+  status: z.string().optional().default("active"),
 });
 
 export const updateRentalItemSchema = z.object({
@@ -297,6 +301,8 @@ export const updateRentalItemSchema = z.object({
     .nullable()
     .optional()
     .transform(val => val === undefined ? undefined : (val === null ? null : (typeof val === 'number' ? val.toString() : val))),
+  status: z.string().optional(),
+  updatedAt: z.date().optional(),
 }).partial();
 
 export type RentalItem = typeof rentalItems.$inferSelect;

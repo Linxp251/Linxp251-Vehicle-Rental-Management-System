@@ -137,6 +137,7 @@ export async function POST(request: NextRequest) {
           startDate: rental.startDate,
           endDate: rental.endDate,
           rentalType: rental.rentalType,
+          status: "active",
         });
       }
     }

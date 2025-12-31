@@ -193,7 +193,9 @@ export class RentalManager {
         startDate: rentalItems.startDate,
         endDate: rentalItems.endDate,
         rentAmount: rentalItems.rentAmount,
+        status: rentalItems.status,
         createdAt: rentalItems.createdAt,
+        updatedAt: rentalItems.updatedAt,
         vehicle: {
           id: vehicles.id,
           vehicleType: vehicles.vehicleType,
@@ -399,6 +401,133 @@ export class RentalManager {
       }
 
       return rental;
+    });
+  }
+
+  // 部分还车：归还选中的车辆
+  async completeRentalItems(
+    rentalId: string,
+    itemIds: string[],
+    endDate: Date,
+    rentalType: string
+  ): Promise<{ updatedRental: Rental | null; completedItems: RentalItem[] }> {
+    const db = await getDb();
+
+    return await db.transaction(async (tx) => {
+      // 获取租赁信息
+      const [rental] = await tx.select().from(rentals).where(eq(rentals.id, rentalId));
+      if (!rental) {
+        throw new Error("租赁记录不存在");
+      }
+
+      // 获取要归还的租赁明细
+      const itemsToComplete = await tx
+        .select()
+        .from(rentalItems)
+        .where(eq(rentalItems.rentalId, rentalId));
+
+      const targetItems = itemsToComplete.filter((item) => itemIds.includes(item.id));
+      if (targetItems.length === 0) {
+        throw new Error("未找到要归还的车辆");
+      }
+
+      // 计算选中车辆的租金
+      let totalRent = 0;
+      for (const item of targetItems) {
+        const [vehicle] = await tx.select().from(vehicles).where(eq(vehicles.id, item.vehicleId));
+        if (!vehicle) {
+          throw new Error("车辆不存在");
+        }
+
+        const dailyRent = parseFloat(vehicle.dailyRent);
+        const monthlyRent = vehicle.monthlyRent ? parseFloat(vehicle.monthlyRent) : null;
+
+        let rentAmount = 0;
+        if (rentalType === "daily") {
+          const startDate = new Date(rental.startDate);
+          const end = new Date(endDate);
+          const days = Math.ceil((end.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
+          rentAmount = days * dailyRent;
+        } else if (rentalType === "monthly" && monthlyRent) {
+          rentAmount = monthlyRent;
+        }
+
+        totalRent += rentAmount;
+
+        // 更新租赁明细状态和租金
+        await tx
+          .update(rentalItems)
+          .set({
+            status: "completed",
+            endDate,
+            rentAmount: rentAmount.toString(),
+            updatedAt: new Date(),
+          })
+          .where(eq(rentalItems.id, item.id));
+
+        // 更新车辆状态为可用
+        await tx
+          .update(vehicles)
+          .set({ status: "available", updatedAt: new Date() })
+          .where(eq(vehicles.id, item.vehicleId));
+
+        // 更新司机状态为可用
+        await tx
+          .update(drivers)
+          .set({ status: "available", updatedAt: new Date() })
+          .where(eq(drivers.id, item.driverId));
+      }
+
+      // 检查是否所有车辆都已归还
+      const allItems = await tx
+        .select()
+        .from(rentalItems)
+        .where(eq(rentalItems.rentalId, rentalId));
+
+      const activeItemsAfterUpdate = allItems.filter((item) => item.status === "active");
+      const currentTotalRent = rental.totalRent ? parseFloat(rental.totalRent) : 0;
+
+      if (activeItemsAfterUpdate.length === 0) {
+        // 所有车辆已归还，更新租赁状态为completed
+        await tx
+          .update(rentals)
+          .set({
+            status: "completed",
+            totalRent: (currentTotalRent + totalRent).toString(),
+            endDate,
+            updatedAt: new Date(),
+          })
+          .where(eq(rentals.id, rentalId));
+      } else {
+        // 还有车辆未归还，累加到总租金
+        await tx
+          .update(rentals)
+          .set({
+            totalRent: (currentTotalRent + totalRent).toString(),
+            updatedAt: new Date(),
+          })
+          .where(eq(rentals.id, rentalId));
+      }
+
+      const [updatedRental] = await tx.select().from(rentals).where(eq(rentals.id, rentalId));
+
+      // 重新查询已归还的租赁明细，获取最新状态
+      const [completedItem] = await tx
+        .select()
+        .from(rentalItems)
+        .where(eq(rentalItems.id, itemIds[0]));
+
+      const completedItems = await Promise.all(
+        itemIds.map(async (itemId) => {
+          const [item] = await tx.select().from(rentalItems).where(eq(rentalItems.id, itemId));
+          return item;
+        })
+      );
+
+      return {
+        updatedRental,
+        completedItems,
+      };
     });
   }
 

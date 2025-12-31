@@ -8,6 +8,10 @@ export default function RentalsPage() {
   const [rentals, setRentals] = useState<RentalWithDetails[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
+  const [showCompleteModal, setShowCompleteModal] = useState(false);
+  const [selectedRental, setSelectedRental] = useState<RentalWithDetails | null>(null);
+  const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
+  const [returnDate, setReturnDate] = useState(new Date().toISOString().split("T")[0]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [availableVehicles, setAvailableVehicles] = useState<Vehicle[]>([]);
   const [availableDrivers, setAvailableDrivers] = useState<Driver[]>([]);
@@ -105,52 +109,65 @@ export default function RentalsPage() {
     }
   };
 
-  const handleCompleteRental = async (rental: RentalWithDetails) => {
-    const endDate = prompt("请输入还车日期（格式：YYYY-MM-DD）", new Date().toISOString().split("T")[0]);
-    if (!endDate) return;
+  const handleCompleteRental = (rental: RentalWithDetails) => {
+    // 只显示未归还的车辆
+    const activeItems = rental.items.filter(item => item.status !== "completed");
+    setSelectedRental({ ...rental, items: activeItems });
+    setSelectedItemIds(activeItems.map(item => item.id)); // 默认全选
+    setReturnDate(new Date().toISOString().split("T")[0]);
+    setShowCompleteModal(true);
+  };
 
-    // 根据还车日期重新计算总租金
-    const totalRent = rental.items.reduce((sum, item) => {
-      const dailyRent = parseFloat(item.vehicle.dailyRent);
-      const monthlyRent = item.vehicle.monthlyRent ? parseFloat(item.vehicle.monthlyRent) : null;
+  const handleCompleteItems = async () => {
+    if (!selectedRental || selectedItemIds.length === 0) {
+      alert("请至少选择一辆车");
+      return;
+    }
 
-      if (rental.rentalType === "daily") {
-        // 日租：计算天数 × 日租金
-        const startDate = new Date(rental.startDate);
-        const end = new Date(endDate);
-        const days = Math.ceil((end.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
-        return sum + (days * dailyRent);
-      } else if (rental.rentalType === "monthly" && monthlyRent) {
-        // 包月：直接使用月租金
-        return sum + monthlyRent;
-      }
+    // 计算选中车辆的租金
+    const totalRent = selectedRental.items
+      .filter(item => selectedItemIds.includes(item.id))
+      .reduce((sum, item) => {
+        const dailyRent = parseFloat(item.vehicle.dailyRent);
+        const monthlyRent = item.vehicle.monthlyRent ? parseFloat(item.vehicle.monthlyRent) : null;
 
-      return sum;
-    }, 0);
+        if (selectedRental.rentalType === "daily") {
+          const startDate = new Date(selectedRental.startDate);
+          const end = new Date(returnDate);
+          const days = Math.ceil((end.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
+          return sum + (days * dailyRent);
+        } else if (selectedRental.rentalType === "monthly" && monthlyRent) {
+          return sum + monthlyRent;
+        }
+        return sum;
+      }, 0);
 
     const confirmMessage = `确认还车吗？\n\n` +
-      `结束日期：${endDate}\n` +
-      `车辆数量：${rental.items.length}\n` +
-      `总租金：¥${totalRent.toFixed(2)}`;
+      `结束日期：${returnDate}\n` +
+      `归还车辆数量：${selectedItemIds.length}\n` +
+      `租金：¥${totalRent.toFixed(2)}`;
 
     if (!confirm(confirmMessage)) return;
 
     try {
-      await fetch(`/api/rentals/${rental.id}/complete`, {
+      await fetch(`/api/rentals/${selectedRental.id}/complete-items`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          endDate: new Date(endDate).toISOString(),
-          totalRent: totalRent.toString()
+          itemIds: selectedItemIds,
+          endDate: new Date(returnDate).toISOString(),
+          rentalType: selectedRental.rentalType
         }),
       });
 
+      setShowCompleteModal(false);
       loadData();
     } catch (error) {
-      console.error("Failed to complete rental:", error);
+      console.error("Failed to complete rental items:", error);
       alert("还车失败，请重试");
     }
   };
+
 
   const getStatusBadge = (status: string) => {
     const statusConfig = {
@@ -474,6 +491,128 @@ export default function RentalsPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {showCompleteModal && selectedRental && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ backgroundColor: "rgba(0,0,0,0.5)" }}>
+          <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex justify-between items-center p-6 border-b border-gray-200">
+              <h2 className="text-xl font-bold text-gray-900">还车 - 选择车辆</h2>
+              <button
+                onClick={() => setShowCompleteModal(false)}
+                className="text-gray-400 hover:text-gray-600"
+              >
+                <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            <div className="p-6 space-y-6">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  还车日期 <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={returnDate}
+                  onChange={(e) => setReturnDate(e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  选择要归还的车辆 <span className="text-red-500">*</span>
+                </label>
+                <div className="space-y-3">
+                  {selectedRental.items.filter(item => item.status !== "completed").map((item) => {
+                    const dailyRent = parseFloat(item.vehicle.dailyRent);
+                    const monthlyRent = item.vehicle.monthlyRent ? parseFloat(item.vehicle.monthlyRent) : null;
+                    const startDate = new Date(selectedRental.startDate);
+                    const endDate = new Date(returnDate);
+                    const days = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
+                    const estimatedRent = selectedRental.rentalType === "daily"
+                      ? days * dailyRent
+                      : (monthlyRent || 0);
+
+                    return (
+                      <div key={item.id} className="flex items-center gap-4 p-4 border border-gray-200 rounded-lg hover:border-blue-300 transition-colors">
+                        <input
+                          type="checkbox"
+                          checked={selectedItemIds.includes(item.id)}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedItemIds([...selectedItemIds, item.id]);
+                            } else {
+                              setSelectedItemIds(selectedItemIds.filter((id) => id !== item.id));
+                            }
+                          }}
+                          className="w-5 h-5 text-blue-600"
+                        />
+                        <div className="flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-semibold text-gray-900">{item.vehicle.vehicleName}</span>
+                            <span className="text-xs px-2 py-0.5 bg-gray-100 text-gray-600 rounded">{item.vehicle.vehicleType}</span>
+                          </div>
+                          <div className="text-sm text-gray-500 mt-1">
+                            司机：{item.driver.name} · 开始日期：{startDate.toLocaleDateString("zh-CN")}
+                          </div>
+                          <div className="text-sm text-gray-900 mt-1">
+                            {selectedRental.rentalType === "daily"
+                              ? `日租 ¥${dailyRent.toFixed(2)} × ${days}天 = ¥${estimatedRent.toFixed(2)}`
+                              : `包月 ¥${monthlyRent?.toFixed(2) || "0.00"}`
+                            }
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="bg-blue-50 p-4 rounded-lg">
+                <div className="text-sm text-gray-600">
+                  已选择 <span className="font-semibold text-gray-900">{selectedItemIds.length}</span> 辆车，
+                  预计租金 <span className="font-semibold text-gray-900">
+                    ¥{selectedRental.items
+                      .filter(item => selectedItemIds.includes(item.id))
+                      .reduce((sum, item) => {
+                        const dailyRent = parseFloat(item.vehicle.dailyRent);
+                        const monthlyRent = item.vehicle.monthlyRent ? parseFloat(item.vehicle.monthlyRent) : null;
+                        const startDate = new Date(selectedRental.startDate);
+                        const endDate = new Date(returnDate);
+                        const days = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
+                        const estimatedRent = selectedRental.rentalType === "daily"
+                          ? days * dailyRent
+                          : (monthlyRent || 0);
+                        return sum + estimatedRent;
+                      }, 0).toFixed(2)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-3 pt-4 border-t border-gray-200">
+                <button
+                  type="button"
+                  onClick={() => setShowCompleteModal(false)}
+                  className="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50 transition-colors"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCompleteItems}
+                  disabled={selectedItemIds.length === 0}
+                  className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors disabled:bg-gray-300 disabled:cursor-not-allowed"
+                >
+                  确认还车
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
