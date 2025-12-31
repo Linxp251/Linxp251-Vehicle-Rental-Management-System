@@ -39,49 +39,57 @@ export class RentalManager {
   async createRentalItem(data: InsertRentalItem & { rentalType: string; startDate: Date; endDate?: Date | null }): Promise<RentalItem> {
     const db = await getDb();
 
-    // 获取车辆信息
-    const [vehicle] = await db.select().from(vehicles).where(eq(vehicles.id, data.vehicleId));
-    if (!vehicle) {
-      throw new Error("车辆不存在");
-    }
+    // 使用事务确保状态一致性
+    return await db.transaction(async (tx) => {
+      // 获取车辆信息
+      const [vehicle] = await tx.select().from(vehicles).where(eq(vehicles.id, data.vehicleId));
+      if (!vehicle) {
+        throw new Error("车辆不存在");
+      }
 
-    // 计算租金
-    let rentAmount: string | null = null;
-    const dailyRent = parseFloat(vehicle.dailyRent);
-    const monthlyRent = vehicle.monthlyRent ? parseFloat(vehicle.monthlyRent) : null;
+      // 检查车辆是否可用
+      if (vehicle.status !== "available") {
+        throw new Error(`车辆当前状态为 ${vehicle.status}，不可租赁`);
+      }
 
-    if (data.rentalType === "daily" && data.endDate) {
-      // 日租：计算天数 × 日租金
-      const start = new Date(data.startDate);
-      const end = new Date(data.endDate);
-      const days = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
-      rentAmount = (days * dailyRent).toString();
-    } else if (data.rentalType === "monthly" && monthlyRent) {
-      // 包月：直接使用月租金
-      rentAmount = monthlyRent.toString();
-    }
+      // 计算租金
+      let rentAmount: string | null = null;
+      const dailyRent = parseFloat(vehicle.dailyRent);
+      const monthlyRent = vehicle.monthlyRent ? parseFloat(vehicle.monthlyRent) : null;
 
-    // 创建租赁明细（包含计算的租金）
-    const [item] = await db.insert(rentalItems).values({
-      rentalId: data.rentalId,
-      vehicleId: data.vehicleId,
-      driverId: data.driverId,
-      startDate: data.startDate,
-      endDate: data.endDate,
-      rentAmount,
-    }).returning();
+      if (data.rentalType === "daily" && data.endDate) {
+        // 日租：计算天数 × 日租金
+        const start = new Date(data.startDate);
+        const end = new Date(data.endDate);
+        const days = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+        rentAmount = (days * dailyRent).toString();
+      } else if (data.rentalType === "monthly" && monthlyRent) {
+        // 包月：直接使用月租金
+        rentAmount = monthlyRent.toString();
+      }
 
-    // 更新车辆状态为已租
-    await db.update(vehicles)
-      .set({ status: "rented", updatedAt: new Date() })
-      .where(eq(vehicles.id, data.vehicleId));
+      // 创建租赁明细（包含计算的租金）
+      const [item] = await tx.insert(rentalItems).values({
+        rentalId: data.rentalId,
+        vehicleId: data.vehicleId,
+        driverId: data.driverId,
+        startDate: data.startDate,
+        endDate: data.endDate,
+        rentAmount,
+      }).returning();
 
-    // 更新司机状态为忙碌
-    await db.update(drivers)
-      .set({ status: "busy", updatedAt: new Date() })
-      .where(eq(drivers.id, data.driverId));
+      // 更新车辆状态为已租
+      await tx.update(vehicles)
+        .set({ status: "rented", updatedAt: new Date() })
+        .where(eq(vehicles.id, data.vehicleId));
 
-    return item;
+      // 更新司机状态为忙碌
+      await tx.update(drivers)
+        .set({ status: "busy", updatedAt: new Date() })
+        .where(eq(drivers.id, data.driverId));
+
+      return item;
+    });
   }
 
   async getRentals(options: {
@@ -297,11 +305,38 @@ export class RentalManager {
 
   async deleteRental(id: string): Promise<boolean> {
     const db = await getDb();
-    // 先删除关联的租赁明细
-    await db.delete(rentalItems).where(eq(rentalItems.rentalId, id));
-    // 再删除租赁记录
-    const result = await db.delete(rentals).where(eq(rentals.id, id));
-    return (result.rowCount ?? 0) > 0;
+
+    // 使用事务确保状态一致性
+    return await db.transaction(async (tx) => {
+      // 获取该租赁的所有租赁明细
+      const items = await tx
+        .select()
+        .from(rentalItems)
+        .where(eq(rentalItems.rentalId, id));
+
+      // 恢复所有相关车辆的状态
+      for (const item of items) {
+        await tx
+          .update(vehicles)
+          .set({ status: "available", updatedAt: new Date() })
+          .where(eq(vehicles.id, item.vehicleId));
+      }
+
+      // 恢复所有相关司机的状态
+      for (const item of items) {
+        await tx
+          .update(drivers)
+          .set({ status: "available", updatedAt: new Date() })
+          .where(eq(drivers.id, item.driverId));
+      }
+
+      // 删除关联的租赁明细
+      await tx.delete(rentalItems).where(eq(rentalItems.rentalId, id));
+
+      // 删除租赁记录
+      const result = await tx.delete(rentals).where(eq(rentals.id, id));
+      return (result.rowCount ?? 0) > 0;
+    });
   }
 
   async getRentalItemsByRentalId(rentalId: string): Promise<RentalItem[]> {
@@ -316,33 +351,40 @@ export class RentalManager {
     totalRent: number
   ): Promise<Rental | null> {
     const db = await getDb();
-    const [rental] = await db
-      .update(rentals)
-      .set({
-        status: "completed",
-        endDate,
-        totalRent: totalRent.toString(),
-        updatedAt: new Date(),
-      })
-      .where(eq(rentals.id, rentalId))
-      .returning();
 
-    if (rental) {
+    // 使用事务确保状态一致性
+    return await db.transaction(async (tx) => {
+      // 更新租赁状态
+      const [rental] = await tx
+        .update(rentals)
+        .set({
+          status: "completed",
+          endDate,
+          totalRent: totalRent.toString(),
+          updatedAt: new Date(),
+        })
+        .where(eq(rentals.id, rentalId))
+        .returning();
+
+      if (!rental) {
+        throw new Error("租赁记录不存在");
+      }
+
       // 更新所有租赁明细的结束日期
-      await db
+      await tx
         .update(rentalItems)
         .set({ endDate })
         .where(eq(rentalItems.rentalId, rentalId));
 
       // 获取该租赁的所有租赁明细
-      const items = await db
+      const items = await tx
         .select()
         .from(rentalItems)
         .where(eq(rentalItems.rentalId, rentalId));
 
       // 更新所有相关车辆的状态为可用
       for (const item of items) {
-        await db
+        await tx
           .update(vehicles)
           .set({ status: "available", updatedAt: new Date() })
           .where(eq(vehicles.id, item.vehicleId));
@@ -350,14 +392,100 @@ export class RentalManager {
 
       // 更新所有相关司机的状态为可用
       for (const item of items) {
-        await db
+        await tx
           .update(drivers)
           .set({ status: "available", updatedAt: new Date() })
           .where(eq(drivers.id, item.driverId));
       }
+
+      return rental;
+    });
+  }
+
+  // 数据一致性检查和修复
+  async checkAndFixDataConsistency(): Promise<{
+    vehiclesFixed: number;
+    driversFixed: number;
+    details: Array<{ type: string; id: string; name: string; action: string }>;
+  }> {
+    const db = await getDb();
+
+    const vehiclesFixed: string[] = [];
+    const driversFixed: string[] = [];
+    const details: Array<{ type: string; id: string; name: string; action: string }> = [];
+
+    // 检查活跃的租赁记录中使用的车辆
+    const activeRentals = await db
+      .select()
+      .from(rentals)
+      .where(eq(rentals.status, "active"));
+
+    const rentedVehicleIds = new Set<string>();
+    const rentedDriverIds = new Set<string>();
+
+    for (const rental of activeRentals) {
+      const items = await db
+        .select()
+        .from(rentalItems)
+        .where(eq(rentalItems.rentalId, rental.id));
+
+      for (const item of items) {
+        rentedVehicleIds.add(item.vehicleId);
+        rentedDriverIds.add(item.driverId);
+      }
     }
 
-    return rental || null;
+    // 检查状态为 rented 但不在活跃租赁中的车辆
+    const rentedVehicles = await db
+      .select()
+      .from(vehicles)
+      .where(eq(vehicles.status, "rented"));
+
+    for (const vehicle of rentedVehicles) {
+      if (!rentedVehicleIds.has(vehicle.id)) {
+        // 车辆状态错误，修复为 available
+        await db
+          .update(vehicles)
+          .set({ status: "available", updatedAt: new Date() })
+          .where(eq(vehicles.id, vehicle.id));
+        vehiclesFixed.push(vehicle.id);
+        details.push({
+          type: "vehicle",
+          id: vehicle.id,
+          name: vehicle.vehicleName,
+          action: "状态从 rented 修复为 available",
+        });
+      }
+    }
+
+    // 检查状态为 busy 但不在活跃租赁中的司机
+    const busyDrivers = await db
+      .select()
+      .from(drivers)
+      .where(eq(drivers.status, "busy"));
+
+    for (const driver of busyDrivers) {
+      if (!rentedDriverIds.has(driver.id)) {
+        // 司机状态错误，修复为 available
+        await db
+          .update(drivers)
+          .set({ status: "available", updatedAt: new Date() })
+          .where(eq(drivers.id, driver.id));
+        driversFixed.push(driver.id);
+        details.push({
+          type: "driver",
+          id: driver.id,
+          name: driver.name,
+          action: "状态从 busy 修复为 available",
+        });
+      }
+    }
+
+    return {
+      vehiclesFixed: vehiclesFixed.length,
+      driversFixed: driversFixed.length,
+      details,
+    };
   }
 
   // 获取租金统计
